@@ -8,7 +8,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { getEffectiveNow, getSystemConfig } from '../services/clockService.js';
 import { resolveOfficerWithLeave, runEscalationSweep } from '../services/escalationService.js';
 import { serializeGrievance } from '../utils/serializers.js';
-import { addWorkingDaysIST, countWorkingDaysBetween } from '../utils/slaEngine.js';
+import { addWorkingDaysIST, countWorkingDaysBetween, toISTParts } from '../utils/slaEngine.js';
 
 const router = Router();
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -227,89 +227,105 @@ router.post('/', requireAuth, requireRole('CONTRACTOR', 'ADMIN'), async (req, re
     const resolveDays = startLevel === 2 ? 5 : 7;
     const deadline = addWorkingDaysIST(now, resolveDays, holidays);
 
-    const last = await prisma.grievance.findFirst({
-      orderBy: { sequenceNum: 'desc' },
-      select: { sequenceNum: true },
-    });
-    const nextNum = (last?.sequenceNum || 8) + 1;
-    const id = `GRV-2026-${String(nextNum).padStart(4, '0')}`;
-
     const detail = onLeaveOriginalName
       ? `Filed by ${req.user.companyName}; routed to ${assignedOfficerName} (alternate for ${onLeaveOriginalName} on leave)`
       : `Filed by ${req.user.companyName}; assigned to Level ${startLevel} (${assignedOfficerName})`;
 
-    const created = await prisma.$transaction(async (tx) => {
-      const g = await tx.grievance.create({
-        data: {
-          id,
-          packageCode,
-          category,
-          subject,
-          description,
-          amountInvolved: numAmount,
-          relatedRef: relatedRef || null,
-          contractorId: req.user.id,
-          contractorCompany: req.user.companyName || 'APCO Infratech Pvt. Ltd.',
-          l1OfficerId: rule.l1OfficerId,
-          l2OfficerId: rule.l2OfficerId,
-          l3OfficerId: rule.l3OfficerId,
-          currentLevel: startLevel,
-          assignedOfficerId,
-          status: 'Submitted',
-          submittedAt: now,
-          ackDeadline,
-          originalDeadline: deadline,
-          currentDeadline: deadline,
-          linkedParentId: linkedParentId || null,
-          attachments: {
-            create: attachments.map((a) => ({
-              uploadedById: req.user.id,
-              filename: a.name || 'Attachment.pdf',
-              storagePath: a.storagePath || '',
-              mimeType: a.mimeType || 'application/pdf',
-              sizeBytes: a.sizeBytes || 102400,
-              isInternal: false,
-            })),
-          },
-          timeline: {
-            create: {
+    const year = toISTParts(now).year;
+    let created = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        created = await prisma.$transaction(async (tx) => {
+          const existing = await tx.grievance.findMany({ select: { id: true } });
+          let maxNum = 0;
+          for (const row of existing) {
+            const match = /^GRV-\d{4}-(\d+)$/.exec(row.id);
+            if (match) {
+              const num = Number(match[1]);
+              if (num > maxNum) maxNum = num;
+            }
+          }
+          const id = `GRV-${year}-${String(maxNum + 1).padStart(4, '0')}`;
+
+          const g = await tx.grievance.create({
+            data: {
+              id,
+              packageCode,
+              category,
+              subject,
+              description,
+              amountInvolved: numAmount,
+              relatedRef: relatedRef || null,
+              contractorId: req.user.id,
+              contractorCompany: req.user.companyName || 'APCO Infratech Pvt. Ltd.',
+              l1OfficerId: rule.l1OfficerId,
+              l2OfficerId: rule.l2OfficerId,
+              l3OfficerId: rule.l3OfficerId,
+              currentLevel: startLevel,
+              assignedOfficerId,
               status: 'Submitted',
-              detail,
-              actor: req.user.name,
-              timestamp: now,
+              submittedAt: now,
+              ackDeadline,
+              originalDeadline: deadline,
+              currentDeadline: deadline,
+              linkedParentId: linkedParentId || null,
+              attachments: {
+                create: attachments.map((a) => ({
+                  uploadedById: req.user.id,
+                  filename: a.name || 'Attachment.pdf',
+                  storagePath: a.storagePath || '',
+                  mimeType: a.mimeType || 'application/pdf',
+                  sizeBytes: a.sizeBytes || 102400,
+                  isInternal: false,
+                })),
+              },
+              timeline: {
+                create: {
+                  status: 'Submitted',
+                  detail,
+                  actor: req.user.name,
+                  timestamp: now,
+                },
+              },
             },
-          },
-        },
-        include: getIncludeForUser(req.user),
-      });
+            include: getIncludeForUser(req.user),
+          });
 
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Grievance Raised',
-          field: 'status',
-          oldValue: '—',
-          newValue: `Submitted (Level ${startLevel})`,
-          createdAt: now,
-        },
-      });
+          await tx.auditLog.create({
+            data: {
+              grievanceId: g.id,
+              actorId: req.user.id,
+              actorLabel: req.user.name,
+              action: 'Grievance Raised',
+              field: 'status',
+              oldValue: '—',
+              newValue: `Submitted (Level ${startLevel})`,
+              createdAt: now,
+            },
+          });
 
-      await tx.notificationOutbox.create({
-        data: {
-          grievanceId: g.id,
-          recipientUserId: assignedOfficerId,
-          recipientEmail: assignedOfficerName,
-          recipientRole: 'OFFICER',
-          title: `New Grievance Assigned — ${g.id}`,
-          body: `${subject} (${packageCode} • ${category}).`,
-          createdAt: now,
-        },
-      });
+          await tx.notificationOutbox.create({
+            data: {
+              grievanceId: g.id,
+              recipientUserId: assignedOfficerId,
+              recipientEmail: assignedOfficerName,
+              recipientRole: 'OFFICER',
+              title: `New Grievance Assigned — ${g.id}`,
+              body: `${subject} (${packageCode} • ${category}).`,
+              createdAt: now,
+            },
+          });
 
-      return g;
-    });
+          return g;
+        });
+        break;
+      } catch (txErr) {
+        if (txErr?.code === 'P2002' && attempt < 2) {
+          continue;
+        }
+        throw txErr;
+      }
+    }
 
     res.status(201).json({ grievance: serializeGrievance(created, req.user.role) });
   } catch (err) {

@@ -25,6 +25,8 @@ export default function RaiseGrievancePage() {
     { id: 'f-2', name: 'IPC_Submission_Acknowledgement.docx', size: '640 KB', type: 'doc' },
   ]);
   const [createdGrievance, setCreatedGrievance] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   // Duplicate check within 30 days on same package + category
   const duplicateMatch = useMemo(() => {
@@ -54,18 +56,27 @@ export default function RaiseGrievancePage() {
   };
 
   const handleSubmit = async () => {
-    const item = await raiseGrievance({
-      packageCode,
-      category,
-      subject,
-      description,
-      amountInvolved: numericAmount || null,
-      relatedRef,
-      linkedParentId: linkedParentId || null,
-      attachments,
-    });
-    setCreatedGrievance(item);
-    setStep(5);
+    if (submitting) return;
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      const item = await raiseGrievance({
+        packageCode,
+        category,
+        subject,
+        description,
+        amountInvolved: numericAmount || null,
+        relatedRef,
+        linkedParentId: linkedParentId || null,
+        attachments,
+      });
+      setCreatedGrievance(item);
+      setStep(5);
+    } catch (err) {
+      setSubmitError(err?.message || 'Failed to submit grievance. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const stepTabs = [
@@ -452,23 +463,31 @@ export default function RaiseGrievancePage() {
               )}
             </dl>
 
+            {submitError && (
+              <div className="p-3 rounded border border-error bg-error-container text-on-error-container text-body-sm">
+                {submitError}
+              </div>
+            )}
+
             <div className="flex justify-between pt-2">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={() => setStep(3)}
-                className="px-4 py-2.5 rounded border border-outline-variant text-on-surface hover:bg-surface-container-low font-label text-label-lg"
+                className="px-4 py-2.5 rounded border border-outline-variant text-on-surface hover:bg-surface-container-low font-label text-label-lg disabled:opacity-50"
               >
                 Back
               </button>
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleSubmit}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-on-primary-container font-label text-label-lg"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-on-primary-container font-label text-label-lg disabled:opacity-50"
               >
                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                   send
                 </span>
-                <span>Submit Grievance</span>
+                <span>{submitting ? 'Submitting...' : 'Submit Grievance'}</span>
               </button>
             </div>
           </section>
