@@ -1,0 +1,249 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  CONTRACTOR
+  OFFICER
+  ADMIN
+}
+
+enum GrievanceStatus {
+  Submitted
+  Acknowledged
+  UnderReview
+  AwaitingContractor
+  Resolved
+  Closed
+  Reopened
+  Breached
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  initials     String
+  role         Role
+  level        Int?     // 1, 2, or 3 for OFFICER
+  companyName  String?  // For CONTRACTOR isolation
+  designation  String
+  packages     String[] @default([])
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  raisedGrievances     Grievance[]         @relation("ContractorGrievances")
+  assignedGrievances   Grievance[]         @relation("AssignedOfficerGrievances")
+  l1Grievances         Grievance[]         @relation("L1OfficerGrievances")
+  l2Grievances         Grievance[]         @relation("L2OfficerGrievances")
+  l3Grievances         Grievance[]         @relation("L3OfficerGrievances")
+  routingL1            RoutingRule[]       @relation("RoutingL1")
+  routingL2            RoutingRule[]       @relation("RoutingL2")
+  routingL3            RoutingRule[]       @relation("RoutingL3")
+  leaves               OfficerLeave[]      @relation("LeaveOfficer")
+  alternateLeaves      OfficerLeave[]      @relation("LeaveAlternate")
+  internalNotes        InternalNote[]
+  communications       Communication[]
+  attachments          Attachment[]
+  notifications        NotificationOutbox[]
+  auditLogs            AuditLog[]
+}
+
+model Package {
+  id          String        @id @default(cuid())
+  code        String        @unique
+  name        String
+  description String?
+  createdAt   DateTime      @default(now())
+  routing     RoutingRule[]
+  grievances  Grievance[]
+}
+
+model RoutingRule {
+  id          String   @id @default(cuid())
+  packageCode String
+  category    String
+  l1OfficerId String
+  l2OfficerId String
+  l3OfficerId String
+  updatedAt   DateTime @updatedAt
+
+  pkg       Package @relation(fields: [packageCode], references: [code])
+  l1Officer User    @relation("RoutingL1", fields: [l1OfficerId], references: [id])
+  l2Officer User    @relation("RoutingL2", fields: [l2OfficerId], references: [id])
+  l3Officer User    @relation("RoutingL3", fields: [l3OfficerId], references: [id])
+
+  @@unique([packageCode, category])
+}
+
+model Holiday {
+  id        String   @id @default(cuid())
+  date      String   @unique // YYYY-MM-DD (IST)
+  name      String
+  createdAt DateTime @default(now())
+}
+
+model OfficerLeave {
+  id                 String   @id @default(cuid())
+  officerId          String
+  level              Int
+  fromDate           String   // YYYY-MM-DD (IST)
+  toDate             String   // YYYY-MM-DD (IST)
+  alternateOfficerId String
+  reason             String?
+  createdAt          DateTime @default(now())
+
+  officer          User @relation("LeaveOfficer", fields: [officerId], references: [id])
+  alternateOfficer User @relation("LeaveAlternate", fields: [alternateOfficerId], references: [id])
+}
+
+model SystemConfig {
+  id           String   @id @default("singleton")
+  testClockIso String?  // Null means live clock; ISO timestamp when set in dev mode
+  variantAMode Boolean  @default(false)
+  updatedAt    DateTime @updatedAt
+}
+
+model Grievance {
+  id                String          @id // e.g. GRV-2026-0001
+  sequenceNum       Int             @unique @default(autoincrement())
+  packageCode       String
+  category          String
+  subject           String
+  description       String
+  amountInvolved    Float?
+  relatedRef        String?
+  contractorId      String
+  contractorCompany String
+
+  // Snapshotted officer routing at submission time
+  l1OfficerId       String
+  l2OfficerId       String
+  l3OfficerId       String
+  currentLevel      Int             @default(1)
+  assignedOfficerId String
+
+  status            GrievanceStatus @default(Submitted)
+  submittedAt       DateTime
+  ackDeadline       DateTime
+  acknowledgedAt    DateTime?
+  originalDeadline  DateTime
+  currentDeadline   DateTime
+  pausedAt          DateTime?
+  pausedWorkingDays Int             @default(0)
+  resolvedAt        DateTime?
+  autoCloseDeadline DateTime?
+  resolutionReply   String?
+  closedAt          DateTime?
+  rating            Int?
+  reopenCount       Int             @default(0)
+  linkedParentId    String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  pkg             Package       @relation(fields: [packageCode], references: [code])
+  contractor      User          @relation("ContractorGrievances", fields: [contractorId], references: [id])
+  assignedOfficer User          @relation("AssignedOfficerGrievances", fields: [assignedOfficerId], references: [id])
+  l1Officer       User          @relation("L1OfficerGrievances", fields: [l1OfficerId], references: [id])
+  l2Officer       User          @relation("L2OfficerGrievances", fields: [l2OfficerId], references: [id])
+  l3Officer       User          @relation("L3OfficerGrievances", fields: [l3OfficerId], references: [id])
+
+  attachments     Attachment[]
+  communications  Communication[]
+  internalNotes   InternalNote[]
+  timeline        TimelineEvent[]
+  notifications   NotificationOutbox[]
+  auditLogs       AuditLog[]
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  grievanceId  String
+  uploadedById String
+  filename     String
+  storagePath  String
+  mimeType     String
+  sizeBytes    Int
+  isInternal   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  grievance  Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  uploadedBy User      @relation(fields: [uploadedById], references: [id])
+}
+
+model Communication {
+  id          String   @id @default(cuid())
+  grievanceId String
+  authorId    String
+  authorLabel String
+  message     String
+  type        String   // info_request, contractor_reply, resolution, reopen
+  createdAt   DateTime @default(now())
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id])
+}
+
+model InternalNote {
+  id             String   @id @default(cuid())
+  grievanceId    String
+  authorId       String
+  authorLabel    String
+  text           String
+  attachmentName String?
+  attachmentPath String?
+  createdAt      DateTime @default(now())
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id])
+}
+
+model TimelineEvent {
+  id          String   @id @default(cuid())
+  grievanceId String
+  status      String
+  detail      String
+  actor       String
+  timestamp   DateTime
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+}
+
+model NotificationOutbox {
+  id              String   @id @default(cuid())
+  grievanceId     String?
+  channel         String   @default("In-App & Email")
+  recipientUserId String?
+  recipientEmail  String
+  recipientRole   String
+  title           String
+  body            String
+  read            Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  grievance     Grievance? @relation(fields: [grievanceId], references: [id], onDelete: SetNull)
+  recipientUser User?      @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  grievanceId String?
+  actorId     String?
+  actorLabel  String
+  action      String
+  field       String
+  oldValue    String
+  newValue    String
+  createdAt   DateTime @default(now())
+
+  grievance Grievance? @relation(fields: [grievanceId], references: [id], onDelete: SetNull)
+  actor     User?      @relation(fields: [actorId], references: [id], onDelete: SetNull)
+}
+
