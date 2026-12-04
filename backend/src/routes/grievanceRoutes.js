@@ -235,88 +235,80 @@ router.post('/', requireAuth, requireRole('CONTRACTOR', 'ADMIN'), async (req, re
     let created = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        created = await prisma.$transaction(async (tx) => {
-          const existing = await tx.grievance.findMany({ select: { id: true } });
-          let maxNum = 0;
-          for (const row of existing) {
-            const match = /^GRV-\d{4}-(\d+)$/.exec(row.id);
-            if (match) {
-              const num = Number(match[1]);
-              if (num > maxNum) maxNum = num;
-            }
+        const existing = await prisma.grievance.findMany({ select: { id: true } });
+        let maxNum = 0;
+        for (const row of existing) {
+          const match = /^GRV-\d{4}-(\d+)$/.exec(row.id);
+          if (match) {
+            const num = Number(match[1]);
+            if (num > maxNum) maxNum = num;
           }
-          const id = `GRV-${year}-${String(maxNum + 1).padStart(4, '0')}`;
+        }
+        const id = `GRV-${year}-${String(maxNum + 1 + attempt).padStart(4, '0')}`;
 
-          const g = await tx.grievance.create({
-            data: {
-              id,
-              packageCode,
-              category,
-              subject,
-              description,
-              amountInvolved: numAmount,
-              relatedRef: relatedRef || null,
-              contractorId: req.user.id,
-              contractorCompany: req.user.companyName || 'APCO Infratech Pvt. Ltd.',
-              l1OfficerId: rule.l1OfficerId,
-              l2OfficerId: rule.l2OfficerId,
-              l3OfficerId: rule.l3OfficerId,
-              currentLevel: startLevel,
-              assignedOfficerId,
-              status: 'Submitted',
-              submittedAt: now,
-              ackDeadline,
-              originalDeadline: deadline,
-              currentDeadline: deadline,
-              linkedParentId: linkedParentId || null,
-              attachments: {
-                create: attachments.map((a) => ({
-                  uploadedById: req.user.id,
-                  filename: a.name || 'Attachment.pdf',
-                  storagePath: a.storagePath || '',
-                  mimeType: a.mimeType || 'application/pdf',
-                  sizeBytes: a.sizeBytes || 102400,
-                  isInternal: false,
-                })),
+        created = await prisma.grievance.create({
+          data: {
+            id,
+            packageCode,
+            category,
+            subject,
+            description,
+            amountInvolved: numAmount,
+            relatedRef: relatedRef || null,
+            contractorId: req.user.id,
+            contractorCompany: req.user.companyName || 'APCO Infratech Pvt. Ltd.',
+            l1OfficerId: rule.l1OfficerId,
+            l2OfficerId: rule.l2OfficerId,
+            l3OfficerId: rule.l3OfficerId,
+            currentLevel: startLevel,
+            assignedOfficerId,
+            status: 'Submitted',
+            submittedAt: now,
+            ackDeadline,
+            originalDeadline: deadline,
+            currentDeadline: deadline,
+            linkedParentId: linkedParentId || null,
+            attachments: {
+              create: attachments.map((a) => ({
+                uploadedById: req.user.id,
+                filename: a.name || 'Attachment.pdf',
+                storagePath: a.storagePath || '',
+                mimeType: a.mimeType || 'application/pdf',
+                sizeBytes: a.sizeBytes || 102400,
+                isInternal: false,
+              })),
+            },
+            timeline: {
+              create: {
+                status: 'Submitted',
+                detail,
+                actor: req.user.name,
+                timestamp: now,
               },
-              timeline: {
-                create: {
-                  status: 'Submitted',
-                  detail,
-                  actor: req.user.name,
-                  timestamp: now,
-                },
+            },
+            auditLogs: {
+              create: {
+                actorId: req.user.id,
+                actorLabel: req.user.name,
+                action: 'Grievance Raised',
+                field: 'status',
+                oldValue: '—',
+                newValue: `Submitted (Level ${startLevel})`,
+                createdAt: now,
               },
             },
-            include: getIncludeForUser(req.user),
-          });
-
-          await tx.auditLog.create({
-            data: {
-              grievanceId: g.id,
-              actorId: req.user.id,
-              actorLabel: req.user.name,
-              action: 'Grievance Raised',
-              field: 'status',
-              oldValue: '—',
-              newValue: `Submitted (Level ${startLevel})`,
-              createdAt: now,
+            notifications: {
+              create: {
+                recipientUserId: assignedOfficerId,
+                recipientEmail: assignedOfficerName,
+                recipientRole: 'OFFICER',
+                title: `New Grievance Assigned — ${id}`,
+                body: `${subject} (${packageCode} • ${category}).`,
+                createdAt: now,
+              },
             },
-          });
-
-          await tx.notificationOutbox.create({
-            data: {
-              grievanceId: g.id,
-              recipientUserId: assignedOfficerId,
-              recipientEmail: assignedOfficerName,
-              recipientRole: 'OFFICER',
-              title: `New Grievance Assigned — ${g.id}`,
-              body: `${subject} (${packageCode} • ${category}).`,
-              createdAt: now,
-            },
-          });
-
-          return g;
+          },
+          include: getIncludeForUser(req.user),
         });
         break;
       } catch (txErr) {
@@ -339,45 +331,42 @@ router.post('/:id/acknowledge', requireAuth, requireRole('OFFICER', 'ADMIN'), as
     const g = await prisma.grievance.findUnique({ where: { id: req.params.id } });
     if (!g) return res.status(404).json({ error: 'Grievance not found' });
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const upd = await tx.grievance.update({
-        where: { id: g.id },
-        data: { status: 'Acknowledged', acknowledgedAt: now },
-        include: GRIEVANCE_INCLUDE_OFFICER,
-      });
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Acknowledged',
-          detail: `Acknowledged by ${req.user.name}`,
-          actor: req.user.name,
-          timestamp: now,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'Acknowledged',
+        acknowledgedAt: now,
+        timeline: {
+          create: {
+            status: 'Acknowledged',
+            detail: `Acknowledged by ${req.user.name}`,
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Status Changed',
-          field: 'status',
-          oldValue: g.status,
-          newValue: 'Acknowledged',
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Status Changed',
+            field: 'status',
+            oldValue: g.status,
+            newValue: 'Acknowledged',
+            createdAt: now,
+          },
         },
-      });
-      await tx.notificationOutbox.create({
-        data: {
-          grievanceId: g.id,
-          recipientUserId: g.contractorId,
-          recipientEmail: g.contractorCompany,
-          recipientRole: 'CONTRACTOR',
-          title: `Grievance Acknowledged — ${g.id}`,
-          body: `${req.user.name} acknowledged ${g.id}.`,
-          createdAt: now,
+        notifications: {
+          create: {
+            recipientUserId: g.contractorId,
+            recipientEmail: g.contractorCompany,
+            recipientRole: 'CONTRACTOR',
+            title: `Grievance Acknowledged — ${g.id}`,
+            body: `${req.user.name} acknowledged ${g.id}.`,
+            createdAt: now,
+          },
         },
-      });
-      return upd;
+      },
+      include: GRIEVANCE_INCLUDE_OFFICER,
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -392,34 +381,31 @@ router.post('/:id/start-review', requireAuth, requireRole('OFFICER', 'ADMIN'), a
     const g = await prisma.grievance.findUnique({ where: { id: req.params.id } });
     if (!g) return res.status(404).json({ error: 'Grievance not found' });
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const upd = await tx.grievance.update({
-        where: { id: g.id },
-        data: { status: 'UnderReview' },
-        include: GRIEVANCE_INCLUDE_OFFICER,
-      });
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Under Review',
-          detail: `Review started by ${req.user.name}`,
-          actor: req.user.name,
-          timestamp: now,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'UnderReview',
+        timeline: {
+          create: {
+            status: 'Under Review',
+            detail: `Review started by ${req.user.name}`,
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Status Changed',
-          field: 'status',
-          oldValue: g.status,
-          newValue: 'Under Review',
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Status Changed',
+            field: 'status',
+            oldValue: g.status,
+            newValue: 'Under Review',
+            createdAt: now,
+          },
         },
-      });
-      return upd;
+      },
+      include: GRIEVANCE_INCLUDE_OFFICER,
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -438,54 +424,51 @@ router.post('/:id/request-info', requireAuth, requireRole('OFFICER', 'ADMIN'), a
     const g = await prisma.grievance.findUnique({ where: { id: req.params.id } });
     if (!g) return res.status(404).json({ error: 'Grievance not found' });
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.communication.create({
-        data: {
-          grievanceId: g.id,
-          authorId: req.user.id,
-          authorLabel: `${req.user.name} (${req.user.designation})`,
-          message: message.trim(),
-          type: 'info_request',
-          createdAt: now,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'AwaitingContractor',
+        pausedAt: now,
+        communications: {
+          create: {
+            authorId: req.user.id,
+            authorLabel: `${req.user.name} (${req.user.designation})`,
+            message: message.trim(),
+            type: 'info_request',
+            createdAt: now,
+          },
         },
-      });
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Awaiting Contractor',
-          detail: 'Clarification requested; SLA clock paused',
-          actor: req.user.name,
-          timestamp: now,
+        timeline: {
+          create: {
+            status: 'Awaiting Contractor',
+            detail: 'Clarification requested; SLA clock paused',
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Clock Paused',
-          field: 'status',
-          oldValue: g.status,
-          newValue: 'Awaiting Contractor',
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Clock Paused',
+            field: 'status',
+            oldValue: g.status,
+            newValue: 'Awaiting Contractor',
+            createdAt: now,
+          },
         },
-      });
-      await tx.notificationOutbox.create({
-        data: {
-          grievanceId: g.id,
-          recipientUserId: g.contractorId,
-          recipientEmail: g.contractorCompany,
-          recipientRole: 'CONTRACTOR',
-          title: `Clarification Requested — ${g.id}`,
-          body: message.trim(),
-          createdAt: now,
+        notifications: {
+          create: {
+            recipientUserId: g.contractorId,
+            recipientEmail: g.contractorCompany,
+            recipientRole: 'CONTRACTOR',
+            title: `Clarification Requested — ${g.id}`,
+            body: message.trim(),
+            createdAt: now,
+          },
         },
-      });
-      return tx.grievance.update({
-        where: { id: g.id },
-        data: { status: 'AwaitingContractor', pausedAt: now },
-        include: GRIEVANCE_INCLUDE_OFFICER,
-      });
+      },
+      include: GRIEVANCE_INCLUDE_OFFICER,
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -516,74 +499,68 @@ router.post('/:id/reply', requireAuth, requireRole('CONTRACTOR', 'ADMIN'), async
       preserveTime: true,
     });
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.communication.create({
-        data: {
-          grievanceId: g.id,
-          authorId: req.user.id,
-          authorLabel: `${req.user.name} (Contractor)`,
-          message: message.trim(),
-          type: 'contractor_reply',
-          createdAt: now,
-        },
-      });
-      if (attachmentName) {
-        await tx.attachment.create({
-          data: {
-            grievanceId: g.id,
-            uploadedById: req.user.id,
-            filename: attachmentName,
-            storagePath: '',
-            mimeType: 'application/pdf',
-            sizeBytes: 102400,
-            isInternal: false,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'UnderReview',
+        pausedAt: null,
+        pausedWorkingDays: g.pausedWorkingDays + pausedDays,
+        currentDeadline: shiftedDeadline,
+        communications: {
+          create: {
+            authorId: req.user.id,
+            authorLabel: `${req.user.name} (Contractor)`,
+            message: message.trim(),
+            type: 'contractor_reply',
             createdAt: now,
           },
-        });
-      }
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Under Review',
-          detail: `Contractor replied; SLA resumed (+${pausedDays} working day${pausedDays === 1 ? '' : 's'})`,
-          actor: req.user.name,
-          timestamp: now,
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Clock Resumed',
-          field: 'currentDeadline',
-          oldValue: g.currentDeadline.toISOString(),
-          newValue: shiftedDeadline.toISOString(),
-          createdAt: now,
+        ...(attachmentName
+          ? {
+              attachments: {
+                create: {
+                  uploadedById: req.user.id,
+                  filename: attachmentName,
+                  storagePath: '',
+                  mimeType: 'application/pdf',
+                  sizeBytes: 102400,
+                  isInternal: false,
+                  createdAt: now,
+                },
+              },
+            }
+          : {}),
+        timeline: {
+          create: {
+            status: 'Under Review',
+            detail: `Contractor replied; SLA resumed (+${pausedDays} working day${pausedDays === 1 ? '' : 's'})`,
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.notificationOutbox.create({
-        data: {
-          grievanceId: g.id,
-          recipientUserId: g.assignedOfficerId,
-          recipientEmail: 'Assigned Officer',
-          recipientRole: 'OFFICER',
-          title: `Contractor Replied — ${g.id}`,
-          body: `Contractor submitted clarification. Deadline moved by ${pausedDays} working day(s).`,
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Clock Resumed',
+            field: 'currentDeadline',
+            oldValue: g.currentDeadline.toISOString(),
+            newValue: shiftedDeadline.toISOString(),
+            createdAt: now,
+          },
         },
-      });
-
-      return tx.grievance.update({
-        where: { id: g.id },
-        data: {
-          status: 'UnderReview',
-          pausedAt: null,
-          pausedWorkingDays: g.pausedWorkingDays + pausedDays,
-          currentDeadline: shiftedDeadline,
+        notifications: {
+          create: {
+            recipientUserId: g.assignedOfficerId,
+            recipientEmail: 'Assigned Officer',
+            recipientRole: 'OFFICER',
+            title: `Contractor Replied — ${g.id}`,
+            body: `Contractor submitted clarification. Deadline moved by ${pausedDays} working day(s).`,
+            createdAt: now,
+          },
         },
-        include: getIncludeForUser(req.user),
-      });
+      },
+      include: getIncludeForUser(req.user),
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -604,60 +581,53 @@ router.post('/:id/resolve', requireAuth, requireRole('OFFICER', 'ADMIN'), async 
     const g = await prisma.grievance.findUnique({ where: { id: req.params.id } });
     if (!g) return res.status(404).json({ error: 'Grievance not found' });
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.communication.create({
-        data: {
-          grievanceId: g.id,
-          authorId: req.user.id,
-          authorLabel: `${req.user.name} (${req.user.designation})`,
-          message: reply.trim(),
-          type: 'resolution',
-          createdAt: now,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'Resolved',
+        resolvedAt: now,
+        autoCloseDeadline,
+        resolutionReply: reply.trim(),
+        communications: {
+          create: {
+            authorId: req.user.id,
+            authorLabel: `${req.user.name} (${req.user.designation})`,
+            message: reply.trim(),
+            type: 'resolution',
+            createdAt: now,
+          },
         },
-      });
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Resolved',
-          detail: 'Official resolution issued; auto-closes in 10 working days if uncontested',
-          actor: req.user.name,
-          timestamp: now,
+        timeline: {
+          create: {
+            status: 'Resolved',
+            detail: 'Official resolution issued; auto-closes in 10 working days if uncontested',
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Resolved',
-          field: 'status',
-          oldValue: g.status,
-          newValue: 'Resolved',
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Resolved',
+            field: 'status',
+            oldValue: g.status,
+            newValue: 'Resolved',
+            createdAt: now,
+          },
         },
-      });
-      await tx.notificationOutbox.create({
-        data: {
-          grievanceId: g.id,
-          recipientUserId: g.contractorId,
-          recipientEmail: g.contractorCompany,
-          recipientRole: 'CONTRACTOR',
-          title: `Grievance Resolved — ${g.id}`,
-          body: reply.trim(),
-          createdAt: now,
+        notifications: {
+          create: {
+            recipientUserId: g.contractorId,
+            recipientEmail: g.contractorCompany,
+            recipientRole: 'CONTRACTOR',
+            title: `Grievance Resolved — ${g.id}`,
+            body: reply.trim(),
+            createdAt: now,
+          },
         },
-      });
-
-      return tx.grievance.update({
-        where: { id: g.id },
-        data: {
-          status: 'Resolved',
-          resolvedAt: now,
-          autoCloseDeadline,
-          resolutionReply: reply.trim(),
-        },
-        include: GRIEVANCE_INCLUDE_OFFICER,
-      });
+      },
+      include: GRIEVANCE_INCLUDE_OFFICER,
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -676,33 +646,33 @@ router.post('/:id/accept', requireAuth, requireRole('CONTRACTOR', 'ADMIN'), asyn
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Closed',
-          detail: `Contractor accepted resolution (Rating: ${rating}/5)`,
-          actor: req.user.name,
-          timestamp: now,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'Closed',
+        closedAt: now,
+        rating: Number(rating),
+        timeline: {
+          create: {
+            status: 'Closed',
+            detail: `Contractor accepted resolution (Rating: ${rating}/5)`,
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Closed',
-          field: 'status',
-          oldValue: g.status,
-          newValue: 'Closed',
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Closed',
+            field: 'status',
+            oldValue: g.status,
+            newValue: 'Closed',
+            createdAt: now,
+          },
         },
-      });
-      return tx.grievance.update({
-        where: { id: g.id },
-        data: { status: 'Closed', closedAt: now, rating: Number(rating) },
-        include: getIncludeForUser(req.user),
-      });
+      },
+      include: getIncludeForUser(req.user),
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -731,47 +701,42 @@ router.post('/:id/reopen', requireAuth, requireRole('CONTRACTOR', 'ADMIN'), asyn
 
     const nextDeadline = addWorkingDaysIST(now, g.currentLevel === 1 ? 7 : 5, holidays);
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.communication.create({
-        data: {
-          grievanceId: g.id,
-          authorId: req.user.id,
-          authorLabel: `${req.user.name} (Contractor)`,
-          message: `Dispute / Reopen Reason: ${reason}`,
-          type: 'reopen',
-          createdAt: now,
+    const updated = await prisma.grievance.update({
+      where: { id: g.id },
+      data: {
+        status: 'Reopened',
+        reopenCount: g.reopenCount + 1,
+        currentDeadline: nextDeadline,
+        communications: {
+          create: {
+            authorId: req.user.id,
+            authorLabel: `${req.user.name} (Contractor)`,
+            message: `Dispute / Reopen Reason: ${reason}`,
+            type: 'reopen',
+            createdAt: now,
+          },
         },
-      });
-      await tx.timelineEvent.create({
-        data: {
-          grievanceId: g.id,
-          status: 'Reopened',
-          detail: reason,
-          actor: req.user.name,
-          timestamp: now,
+        timeline: {
+          create: {
+            status: 'Reopened',
+            detail: reason,
+            actor: req.user.name,
+            timestamp: now,
+          },
         },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Reopened',
-          field: 'status',
-          oldValue: g.status,
-          newValue: 'Reopened',
-          createdAt: now,
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Reopened',
+            field: 'status',
+            oldValue: g.status,
+            newValue: 'Reopened',
+            createdAt: now,
+          },
         },
-      });
-      return tx.grievance.update({
-        where: { id: g.id },
-        data: {
-          status: 'Reopened',
-          reopenCount: g.reopenCount + 1,
-          currentDeadline: nextDeadline,
-        },
-        include: getIncludeForUser(req.user),
-      });
+      },
+      include: getIncludeForUser(req.user),
     });
 
     res.json({ grievance: serializeGrievance(updated, req.user.role) });
@@ -803,36 +768,34 @@ router.post('/:id/internal-notes', requireAuth, requireRole('OFFICER', 'ADMIN'),
     const g = await prisma.grievance.findUnique({ where: { id: req.params.id } });
     if (!g) return res.status(404).json({ error: 'Grievance not found' });
 
-    const note = await prisma.$transaction(async (tx) => {
-      const created = await tx.internalNote.create({
-        data: {
-          grievanceId: g.id,
-          authorId: req.user.id,
-          authorLabel: `${req.user.name} (${req.user.level ? `L${req.user.level}` : 'Admin'})`,
-          text: text.trim(),
-          attachmentName: attachmentName || null,
-          createdAt: now,
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          grievanceId: g.id,
-          actorId: req.user.id,
-          actorLabel: req.user.name,
-          action: 'Internal Note Added',
-          field: 'internalNotes',
-          oldValue: '—',
-          newValue: 'Private note recorded',
-          createdAt: now,
-        },
-      });
-      return created;
-    });
-
-    const refreshed = await prisma.grievance.findUnique({
+    const refreshed = await prisma.grievance.update({
       where: { id: g.id },
+      data: {
+        internalNotes: {
+          create: {
+            authorId: req.user.id,
+            authorLabel: `${req.user.name} (${req.user.level ? `L${req.user.level}` : 'Admin'})`,
+            text: text.trim(),
+            attachmentName: attachmentName || null,
+            createdAt: now,
+          },
+        },
+        auditLogs: {
+          create: {
+            actorId: req.user.id,
+            actorLabel: req.user.name,
+            action: 'Internal Note Added',
+            field: 'internalNotes',
+            oldValue: '—',
+            newValue: 'Private note recorded',
+            createdAt: now,
+          },
+        },
+      },
       include: GRIEVANCE_INCLUDE_OFFICER,
     });
+
+    const note = refreshed.internalNotes[refreshed.internalNotes.length - 1];
 
     res.status(201).json({
       note,
