@@ -36,6 +36,10 @@ export function createApp() {
   );
   app.use(express.json({ limit: '5mb' }));
 
+  app.get('/', (_req, res) => {
+    res.json({ ok: true, service: 'grievancehub-backend', health: '/api/health' });
+  });
+
   app.get('/api/health', async (_req, res) => {
     try {
       await prisma.$queryRaw`SELECT 1`;

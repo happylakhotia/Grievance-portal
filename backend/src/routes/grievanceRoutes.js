@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { Router } from 'express';
 import multer from 'multer';
@@ -10,10 +11,15 @@ import { serializeGrievance } from '../utils/serializers.js';
 import { addWorkingDaysIST, countWorkingDaysBetween } from '../utils/slaEngine.js';
 
 const router = Router();
-const uploadDir = process.env.VERCEL
-  ? '/tmp/uploads'
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const uploadDir = isServerless
+  ? path.join(os.tmpdir(), 'grievancehub-uploads')
   : path.resolve(process.cwd(), 'uploads');
-fs.mkdirSync(uploadDir, { recursive: true });
+try {
+  fs.mkdirSync(uploadDir, { recursive: true });
+} catch {
+  // Ignore if running in a read-only environment
+}
 
 const upload = multer({
   dest: uploadDir,
