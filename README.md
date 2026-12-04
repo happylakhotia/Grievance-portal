@@ -53,7 +53,6 @@ A full-stack SLA-tracked contractor grievance redressal and escalation managemen
 │   ├── vercel.json            # Vercel SPA rewrite rules
 │   └── Dockerfile
 └── backend/
-    ├── api/index.js           # Vercel serverless entrypoint
     ├── prisma/
     │   ├── schema.prisma      # PostgreSQL/Supabase data model
     │   └── seed.js            # Idempotent sample data seeder
@@ -61,9 +60,10 @@ A full-stack SLA-tracked contractor grievance redressal and escalation managemen
     │   ├── routes/            # authRoutes, grievanceRoutes, adminRoutes, reportsRoutes
     │   ├── services/          # clockService, escalationService
     │   ├── middleware/        # JWT auth & role-based access control
-    │   └── utils/             # slaEngine, serializers
+    │   ├── utils/             # slaEngine, serializers
+    │   └── app.js             # Express app & Vercel serverless entrypoint
     ├── tests/                 # SLA unit tests & RBAC/escalation integration tests
-    ├── vercel.json            # Vercel rewrites & escalation cron trigger
+    ├── vercel.json            # Vercel buildCommand & daily escalation cron
     └── Dockerfile
 ```
 
