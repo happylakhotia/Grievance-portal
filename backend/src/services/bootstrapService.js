@@ -35,6 +35,42 @@ export function getIncludeForUser(user) {
 let lastSweepAt = 0;
 const SWEEP_THROTTLE_MS = 30000;
 
+let refCache = null;
+let refCacheTs = 0;
+const REF_CACHE_TTL_MS = 30000;
+
+export function invalidateReferenceCache() {
+  refCache = null;
+  refCacheTs = 0;
+}
+
+async function getCachedReferenceData() {
+  if (refCache && Date.now() - refCacheTs < REF_CACHE_TTL_MS) {
+    return refCache;
+  }
+  const [cfg, holidays, routingRules, leaves, officers] = await Promise.all([
+    getSystemConfig(),
+    prisma.holiday.findMany({ orderBy: { date: 'asc' } }),
+    prisma.routingRule.findMany({
+      relationLoadStrategy: 'join',
+      include: { l1Officer: true, l2Officer: true, l3Officer: true },
+      orderBy: [{ packageCode: 'asc' }, { category: 'asc' }],
+    }),
+    prisma.officerLeave.findMany({
+      relationLoadStrategy: 'join',
+      include: { officer: true, alternateOfficer: true },
+      orderBy: { fromDate: 'desc' },
+    }),
+    prisma.user.findMany({
+      where: { role: 'OFFICER' },
+      orderBy: [{ level: 'asc' }, { name: 'asc' }],
+    }),
+  ]);
+  refCache = { cfg, holidays, routingRules, leaves, officers };
+  refCacheTs = Date.now();
+  return refCache;
+}
+
 export async function maybeRunServerlessSweep(force = false) {
   if (!process.env.VERCEL && !force) return;
   const now = Date.now();
@@ -66,6 +102,7 @@ export async function getScopedGrievancesForUser(user) {
   }
 
   const list = await prisma.grievance.findMany({
+    relationLoadStrategy: 'join',
     where,
     include: getIncludeForUser(user),
     orderBy: { submittedAt: 'desc' },
@@ -76,32 +113,17 @@ export async function getScopedGrievancesForUser(user) {
 
 export async function getAdminStateForUser(user) {
   const isContractor = user.role === 'CONTRACTOR';
-
-  const [cfg, holidays, routingRules, leaves, officers, auditLogs] = await Promise.all([
-    getSystemConfig(),
-    prisma.holiday.findMany({ orderBy: { date: 'asc' } }),
-    isContractor
-      ? Promise.resolve([])
-      : prisma.routingRule.findMany({
-          include: { l1Officer: true, l2Officer: true, l3Officer: true },
-          orderBy: [{ packageCode: 'asc' }, { category: 'asc' }],
-        }),
-    isContractor
-      ? Promise.resolve([])
-      : prisma.officerLeave.findMany({
-          include: { officer: true, alternateOfficer: true },
-          orderBy: { fromDate: 'desc' },
-        }),
-    isContractor
-      ? Promise.resolve([])
-      : prisma.user.findMany({
-          where: { role: 'OFFICER' },
-          orderBy: [{ level: 'asc' }, { name: 'asc' }],
-        }),
+  const [refs, auditLogs] = await Promise.all([
+    getCachedReferenceData(),
     isContractor
       ? Promise.resolve([])
       : prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
   ]);
+
+  const { cfg, holidays } = refs;
+  const routingRules = isContractor ? [] : refs.routingRules;
+  const leaves = isContractor ? [] : refs.leaves;
+  const officers = isContractor ? [] : refs.officers;
 
   const now = cfg.testClockIso ? new Date(cfg.testClockIso) : new Date();
 

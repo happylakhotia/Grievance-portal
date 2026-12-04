@@ -6,6 +6,16 @@ import { buildBootstrapPayload } from '../services/bootstrapService.js';
 import { serializeUser } from '../utils/serializers.js';
 
 const router = Router();
+const emailUserCache = new Map();
+const USER_TTL_MS = 30000;
+
+async function findUserByEmailCached(emailKey) {
+  const hit = emailUserCache.get(emailKey);
+  if (hit && Date.now() - hit.ts < USER_TTL_MS) return hit.user;
+  const user = await prisma.user.findUnique({ where: { email: emailKey } });
+  if (user) emailUserCache.set(emailKey, { user, ts: Date.now() });
+  return user;
+}
 
 router.post('/login', async (req, res, next) => {
   try {
@@ -13,9 +23,7 @@ router.post('/login', async (req, res, next) => {
     if (!email) {
       return res.status(400).json({ error: 'Email is required' });
     }
-    const user = await prisma.user.findUnique({
-      where: { email: String(email).trim().toLowerCase() },
-    });
+    const user = await findUserByEmailCached(String(email).trim().toLowerCase());
     if (!user || !user.active) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }

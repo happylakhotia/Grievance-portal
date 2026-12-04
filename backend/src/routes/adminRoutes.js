@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { getAdminStateForUser } from '../services/bootstrapService.js';
+import { getAdminStateForUser, invalidateReferenceCache } from '../services/bootstrapService.js';
 import { getEffectiveNow } from '../services/clockService.js';
 import { runEscalationSweep } from '../services/escalationService.js';
 
@@ -33,6 +33,7 @@ router.post('/clock', requireAuth, requireRole('ADMIN', 'OFFICER'), async (req, 
     });
 
     const sweep = await runEscalationSweep();
+    invalidateReferenceCache();
     const now = await getEffectiveNow();
 
     res.json({
@@ -53,6 +54,7 @@ router.post('/config', requireAuth, requireRole('ADMIN', 'OFFICER'), async (req,
       update: { variantAMode: Boolean(variantAMode) },
       create: { id: 'singleton', variantAMode: Boolean(variantAMode) },
     });
+    invalidateReferenceCache();
     res.json({ variantAMode: updated.variantAMode });
   } catch (err) {
     next(err);
@@ -83,6 +85,7 @@ router.put('/routing/:id', requireAuth, requireRole('ADMIN', 'OFFICER'), async (
         newValue: `L1:${updated.l1Officer.name}, L2:${updated.l2Officer.name}, L3:${updated.l3Officer.name}`,
       },
     });
+    invalidateReferenceCache();
 
     res.json({ rule: updated });
   } catch (err) {
@@ -99,6 +102,7 @@ router.post('/holidays', requireAuth, requireRole('ADMIN', 'OFFICER'), async (re
       update: { name },
       create: { date, name },
     });
+    invalidateReferenceCache();
     res.status(201).json({ holiday });
   } catch (err) {
     next(err);
@@ -108,6 +112,7 @@ router.post('/holidays', requireAuth, requireRole('ADMIN', 'OFFICER'), async (re
 router.delete('/holidays/:id', requireAuth, requireRole('ADMIN', 'OFFICER'), async (req, res, next) => {
   try {
     await prisma.holiday.delete({ where: { id: req.params.id } });
+    invalidateReferenceCache();
     res.json({ deleted: true });
   } catch (err) {
     next(err);
@@ -131,6 +136,7 @@ router.post('/leaves', requireAuth, requireRole('ADMIN', 'OFFICER'), async (req,
       },
       include: { officer: true, alternateOfficer: true },
     });
+    invalidateReferenceCache();
     res.status(201).json({ leave });
   } catch (err) {
     next(err);
