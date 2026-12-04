@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, getAuthToken, setAuthToken } from '../api/client';
 import {
   DEMO_USERS,
@@ -91,10 +91,22 @@ export function AppProvider({ children }) {
     setBackendConnected(true);
   }, []);
 
-  const hydrateFromBackend = useCallback(async () => {
+  const hydrateInFlightRef = useRef(null);
+
+  const hydrateFromBackend = useCallback(() => {
+    if (hydrateInFlightRef.current) {
+      return hydrateInFlightRef.current;
+    }
     const reqSentAt = Date.now();
-    const bootstrap = await apiRequest('/bootstrap');
-    applyBootstrap(bootstrap, reqSentAt);
+    const promise = apiRequest('/bootstrap')
+      .then((bootstrap) => {
+        applyBootstrap(bootstrap, reqSentAt);
+      })
+      .finally(() => {
+        hydrateInFlightRef.current = null;
+      });
+    hydrateInFlightRef.current = promise;
+    return promise;
   }, [applyBootstrap]);
 
   const upsertGrievanceInState = useCallback((updatedGrievance) => {
@@ -113,7 +125,7 @@ export function AppProvider({ children }) {
     const sync = () => {
       hydrateFromBackend().catch(() => {});
     };
-    const timer = setInterval(sync, 15000);
+    const timer = setInterval(sync, 30000);
     window.addEventListener('focus', sync);
     return () => {
       clearInterval(timer);

@@ -4,30 +4,33 @@ import { prisma } from './lib/prisma.js';
 import { runEscalationSweep } from './services/escalationService.js';
 
 const PORT = Number(process.env.PORT) || 5000;
-const SWEEP_INTERVAL_MS = Number(process.env.ESCALATION_SWEEP_MS) || 15000;
+const SWEEP_INTERVAL_MS = Number(process.env.ESCALATION_SWEEP_MS) || 30000;
 
 const app = createApp();
+let sweepInFlight = false;
 
-async function start() {
+async function safeRunSweep(contextLabel) {
+  if (sweepInFlight) return;
+  sweepInFlight = true;
   try {
-    await prisma.$connect();
-    // Run an immediate sweep on boot so missed deadlines during downtime escalate right away
-    await runEscalationSweep().catch((err) =>
-      console.error('[Startup Escalation Sweep Error]', err.message)
-    );
+    await runEscalationSweep();
   } catch (err) {
-    console.warn('[Database Warning] Could not connect on boot:', err.message);
+    console.error(`[${contextLabel} Error]`, err.message);
+  } finally {
+    sweepInFlight = false;
   }
+}
 
-  const timer = setInterval(() => {
-    runEscalationSweep().catch((err) =>
-      console.error('[Scheduled Escalation Sweep Error]', err.message)
-    );
-  }, SWEEP_INTERVAL_MS);
-
+function start() {
   const server = app.listen(PORT, () => {
     console.log(`GrievanceHub backend listening on http://localhost:${PORT}`);
+    // Run startup sweep right after server binds so port 5000 is ready immediately
+    safeRunSweep('Startup Escalation Sweep');
   });
+
+  const timer = setInterval(() => {
+    safeRunSweep('Scheduled Escalation Sweep');
+  }, SWEEP_INTERVAL_MS);
 
   const shutdown = async () => {
     clearInterval(timer);
@@ -42,4 +45,3 @@ async function start() {
 }
 
 start();
-

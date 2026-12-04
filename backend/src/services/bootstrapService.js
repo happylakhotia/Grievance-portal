@@ -37,38 +37,50 @@ const SWEEP_THROTTLE_MS = 30000;
 
 let refCache = null;
 let refCacheTs = 0;
+let refCachePromise = null;
 const REF_CACHE_TTL_MS = 30000;
 
 export function invalidateReferenceCache() {
   refCache = null;
   refCacheTs = 0;
+  refCachePromise = null;
 }
 
 async function getCachedReferenceData() {
   if (refCache && Date.now() - refCacheTs < REF_CACHE_TTL_MS) {
     return refCache;
   }
-  const [cfg, holidays, routingRules, leaves, officers] = await Promise.all([
-    getSystemConfig(),
-    prisma.holiday.findMany({ orderBy: { date: 'asc' } }),
-    prisma.routingRule.findMany({
-      relationLoadStrategy: 'join',
-      include: { l1Officer: true, l2Officer: true, l3Officer: true },
-      orderBy: [{ packageCode: 'asc' }, { category: 'asc' }],
-    }),
-    prisma.officerLeave.findMany({
-      relationLoadStrategy: 'join',
-      include: { officer: true, alternateOfficer: true },
-      orderBy: { fromDate: 'desc' },
-    }),
-    prisma.user.findMany({
-      where: { role: 'OFFICER' },
-      orderBy: [{ level: 'asc' }, { name: 'asc' }],
-    }),
-  ]);
-  refCache = { cfg, holidays, routingRules, leaves, officers };
-  refCacheTs = Date.now();
-  return refCache;
+  if (refCachePromise) {
+    return refCachePromise;
+  }
+  refCachePromise = (async () => {
+    try {
+      const [cfg, holidays, routingRules, leaves, officers] = await Promise.all([
+        getSystemConfig(),
+        prisma.holiday.findMany({ orderBy: { date: 'asc' } }),
+        prisma.routingRule.findMany({
+          relationLoadStrategy: 'join',
+          include: { l1Officer: true, l2Officer: true, l3Officer: true },
+          orderBy: [{ packageCode: 'asc' }, { category: 'asc' }],
+        }),
+        prisma.officerLeave.findMany({
+          relationLoadStrategy: 'join',
+          include: { officer: true, alternateOfficer: true },
+          orderBy: { fromDate: 'desc' },
+        }),
+        prisma.user.findMany({
+          where: { role: 'OFFICER' },
+          orderBy: [{ level: 'asc' }, { name: 'asc' }],
+        }),
+      ]);
+      refCache = { cfg, holidays, routingRules, leaves, officers };
+      refCacheTs = Date.now();
+      return refCache;
+    } finally {
+      refCachePromise = null;
+    }
+  })();
+  return refCachePromise;
 }
 
 export async function maybeRunServerlessSweep(force = false) {
