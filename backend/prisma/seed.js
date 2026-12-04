@@ -173,7 +173,7 @@ export async function seedDatabase() {
     update: {},
     create: {
       id: 'singleton',
-      testClockIso: '2026-12-02T06:00:00.000Z',
+      testClockIso: null,
       variantAMode: false,
     },
   });

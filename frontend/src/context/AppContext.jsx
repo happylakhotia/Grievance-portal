@@ -18,8 +18,6 @@ import {
 } from '../utils/slaEngine';
 import { AppContext } from './useApp';
 
-const DEFAULT_DEMO_NOW = '2026-12-02T06:00:00Z';
-
 function resolveActiveOfficer(officerName, level, leaves, dateIso) {
   const dayStr = toISTParts(dateIso).isoDate;
   const match = leaves.find(
@@ -40,8 +38,9 @@ export function AppProvider({ children }) {
   const [backendConnected, setBackendConnected] = useState(false);
   const [loadingSession, setLoadingSession] = useState(true);
 
-  const [testClockIso, setTestClockIso] = useState(DEFAULT_DEMO_NOW);
-  const [fallbackIso] = useState(() => new Date().toISOString());
+  const [testClockIso, setTestClockIso] = useState(null);
+  const [liveTickMs, setLiveTickMs] = useState(() => Date.now());
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [grievances, setGrievances] = useState(INITIAL_GRIEVANCES);
   const [routingTable, setRoutingTable] = useState(INITIAL_ROUTING_TABLE);
   const [holidays, setHolidays] = useState(INITIAL_HOLIDAYS);
@@ -57,9 +56,19 @@ export function AppProvider({ children }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [variantAMode, setVariantAMode] = useState(false);
 
-  const nowIso = testClockIso || fallbackIso;
+  // Tick real-time clock every second when running in live mode
+  useEffect(() => {
+    if (testClockIso) return undefined;
+    const id = setInterval(() => {
+      setLiveTickMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, [testClockIso]);
+
+  const nowIso = testClockIso || new Date(liveTickMs + serverOffsetMs).toISOString();
 
   const hydrateFromBackend = useCallback(async () => {
+    const reqSentAt = Date.now();
     const [gRes, adminRes, notifRes] = await Promise.all([
       apiRequest('/grievances'),
       apiRequest('/admin/state'),
@@ -72,10 +81,30 @@ export function AppProvider({ children }) {
     if (adminRes.officers?.length) setOfficers(adminRes.officers);
     setAuditLogs(adminRes.auditLogs || []);
     setTestClockIso(adminRes.testClockIso || null);
+    if (!adminRes.testClockIso && adminRes.nowIso) {
+      const serverMs = new Date(adminRes.nowIso).getTime();
+      const clientMidMs = Math.round((reqSentAt + Date.now()) / 2);
+      setServerOffsetMs(serverMs - clientMidMs);
+      setLiveTickMs(Date.now());
+    }
     setVariantAMode(Boolean(adminRes.variantAMode));
     setNotifications(notifRes.notifications || []);
     setBackendConnected(true);
   }, []);
+
+  // Periodically synchronize state and clock across all logged-in users
+  useEffect(() => {
+    if (!currentUser || !backendConnected) return undefined;
+    const sync = () => {
+      hydrateFromBackend().catch(() => {});
+    };
+    const timer = setInterval(sync, 15000);
+    window.addEventListener('focus', sync);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', sync);
+    };
+  }, [currentUser, backendConnected, hydrateFromBackend]);
 
   // Restore JWT session on boot if backend is live
   useEffect(() => {

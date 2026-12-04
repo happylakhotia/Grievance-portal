@@ -123,17 +123,18 @@ export function countWorkingDaysBetween(startDate, endDate, holidays = []) {
 export function formatISTDateTime(dateInput) {
   if (!dateInput) return '—';
   const d = new Date(dateInput);
-  const datePart = new Intl.DateTimeFormat('en-IN', {
+  if (Number.isNaN(d.getTime())) return '—';
+  const datePart = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   }).format(d);
-  const timePart = new Intl.DateTimeFormat('en-IN', {
+  const timePart = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).format(d);
   return `${datePart}, ${timePart} IST`;
 }

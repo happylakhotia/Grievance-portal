@@ -73,7 +73,7 @@ export default function AdminPage() {
         <div className="px-3.5 py-2 rounded-md bg-surface border border-outline-variant flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-[18px]">schedule</span>
           <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-            {formatISTDateTime(nowIso)}
+            {formatISTDateTime(nowIso, true)}
           </span>
         </div>
       </div>
@@ -117,7 +117,7 @@ export default function AdminPage() {
                   Active Portal Time (IST)
                 </span>
                 <span className="font-mono text-title-lg text-primary font-medium tabular-nums">
-                  {formatISTDateTime(nowIso)}
+                  {formatISTDateTime(nowIso, true)}
                 </span>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-info-container text-on-info-container font-label text-label-sm">
@@ -149,10 +149,10 @@ export default function AdminPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setDevClock('2026-12-02T06:00:00Z')}
+                onClick={() => setDevClock(null)}
                 className="px-3.5 py-2 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-low font-label text-label-md"
               >
-                Reset Demo Clock
+                Reset to Live Time
               </button>
             </div>
 

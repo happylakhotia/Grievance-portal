@@ -105,7 +105,8 @@ export function countWorkingDaysBetween(startIso, endIso, holidays = []) {
 export function formatISTDate(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
-  return new Intl.DateTimeFormat('en-IN', {
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
@@ -113,20 +114,22 @@ export function formatISTDate(iso) {
   }).format(d);
 }
 
-export function formatISTDateTime(iso) {
+export function formatISTDateTime(iso, withSeconds = false) {
   if (!iso) return '—';
   const d = new Date(iso);
-  const datePart = new Intl.DateTimeFormat('en-IN', {
+  if (Number.isNaN(d.getTime())) return '—';
+  const datePart = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   }).format(d);
-  const timePart = new Intl.DateTimeFormat('en-IN', {
+  const timePart = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    ...(withSeconds ? { second: '2-digit' } : {}),
+    hourCycle: 'h23',
   }).format(d);
   return `${datePart}, ${timePart} IST`;
 }

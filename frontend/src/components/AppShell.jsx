@@ -168,7 +168,7 @@ export default function AppShell({
             <>
               <span className="font-label text-label-sm text-sidebar-muted">System Clock (IST)</span>
               <span className="font-mono text-mono-sm text-on-sidebar tabular-nums">
-                {formatISTDateTime(nowIso)}
+                {formatISTDateTime(nowIso, true)}
               </span>
               <span className="font-body text-body-sm text-sidebar-muted">
                 {testClockIso ? 'Dev Test Clock Active' : 'Live IST Clock'}
@@ -240,22 +240,34 @@ export default function AppShell({
           </div>
 
           <div className="flex items-center gap-3">
+            {/* Synchronized IST Clock Pill across all logged-in users */}
+            {isContractor ? (
+              <div
+                title="Synchronized Server Time (IST)"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-outline-variant bg-surface-container-low text-label-sm font-mono text-on-surface-variant tabular-nums"
+              >
+                <span className="material-symbols-outlined text-[14px] text-primary" aria-hidden="true">
+                  schedule
+                </span>
+                <span>{formatISTDateTime(nowIso, true)}</span>
+              </div>
+            ) : (
+              <Link
+                to="/admin"
+                title="Open Dev Test Clock & Admin Console"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-outline-variant bg-surface-container-low text-label-sm font-mono text-on-surface-variant hover:border-primary tabular-nums"
+              >
+                <span className="material-symbols-outlined text-[14px] text-primary" aria-hidden="true">
+                  schedule
+                </span>
+                <span>{formatISTDateTime(nowIso, true)}</span>
+              </Link>
+            )}
+
             {headerRight ? (
               headerRight
             ) : (
               <>
-                {/* Dev Test Clock Pill */}
-                <Link
-                  to="/admin"
-                  title="Open Dev Test Clock & Admin Console"
-                  className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-outline-variant bg-surface-container-low text-label-sm font-mono text-on-surface-variant hover:border-primary tabular-nums"
-                >
-                  <span className="material-symbols-outlined text-[14px] text-primary" aria-hidden="true">
-                    schedule
-                  </span>
-                  <span>{formatISTDateTime(nowIso)}</span>
-                </Link>
-
                 <div className="relative hidden md:block w-64">
                   <span
                     className="material-symbols-outlined text-outline text-[18px] absolute left-3 top-1/2 -translate-y-1/2"
