@@ -162,6 +162,10 @@ model Grievance {
   timeline        TimelineEvent[]
   notifications   NotificationOutbox[]
   auditLogs       AuditLog[]
+
+  @@index([contractorCompany])
+  @@index([status, currentDeadline])
+  @@index([submittedAt])
 }
 
 model Attachment {
@@ -231,6 +235,8 @@ model NotificationOutbox {
 
   grievance     Grievance? @relation(fields: [grievanceId], references: [id], onDelete: SetNull)
   recipientUser User?      @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
 }
 
 model AuditLog {

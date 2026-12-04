@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
+import { getNotificationsForUser } from '../services/bootstrapService.js';
 import { getEffectiveNow } from '../services/clockService.js';
 import { countWorkingDaysBetween } from '../utils/slaEngine.js';
 
@@ -104,35 +105,8 @@ router.get('/export', requireAuth, async (req, res, next) => {
 
 router.get('/notifications', requireAuth, async (req, res, next) => {
   try {
-    const where =
-      req.user.role === 'CONTRACTOR'
-        ? {
-            OR: [
-              { recipientUserId: req.user.id },
-              { recipientEmail: req.user.companyName || '' },
-            ],
-          }
-        : {};
-
-    const notifications = await prisma.notificationOutbox.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    });
-
-    res.json({
-      notifications: notifications.map((n) => ({
-        id: n.id,
-        grievanceId: n.grievanceId,
-        channel: n.channel,
-        recipient: n.recipientEmail,
-        recipientRole: n.recipientRole,
-        title: n.title,
-        body: n.body,
-        read: n.read,
-        timestamp: n.createdAt,
-      })),
-    });
+    const notifications = await getNotificationsForUser(req.user);
+    res.json({ notifications });
   } catch (err) {
     next(err);
   }

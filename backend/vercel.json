@@ -1,6 +1,7 @@
 {
   "version": 2,
   "buildCommand": "npx prisma generate",
+  "regions": ["bom1"],
   "crons": [
     {
       "path": "/api/cron/escalate",

@@ -2,13 +2,14 @@ import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
+import { buildBootstrapPayload } from '../services/bootstrapService.js';
 import { serializeUser } from '../utils/serializers.js';
 
 const router = Router();
 
 router.post('/login', async (req, res, next) => {
   try {
-    const { email, password, demoBypass } = req.body || {};
+    const { email, password, demoBypass, includeBootstrap } = req.body || {};
     if (!email) {
       return res.status(400).json({ error: 'Email is required' });
     }
@@ -28,14 +29,26 @@ router.post('/login', async (req, res, next) => {
       }
     }
     const token = signToken(user);
+    if (includeBootstrap) {
+      const bootstrap = await buildBootstrapPayload(user);
+      return res.json({ token, user: serializeUser(user), bootstrap });
+    }
     return res.json({ token, user: serializeUser(user) });
   } catch (err) {
     return next(err);
   }
 });
 
-router.get('/me', requireAuth, (req, res) => {
-  res.json({ user: serializeUser(req.user) });
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    if (req.query.includeBootstrap === 'true') {
+      const bootstrap = await buildBootstrapPayload(req.user);
+      return res.json({ user: serializeUser(req.user), bootstrap });
+    }
+    return res.json({ user: serializeUser(req.user) });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.get('/demo-users', async (_req, res, next) => {
@@ -51,4 +64,3 @@ router.get('/demo-users', async (_req, res, next) => {
 });
 
 export default router;
-

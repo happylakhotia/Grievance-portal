@@ -2,6 +2,8 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-grievancehub-secret';
+const userCache = new Map();
+const USER_CACHE_TTL_MS = 20000;
 
 export function signToken(user) {
   return jwt.sign(
@@ -25,7 +27,18 @@ export async function requireAuth(req, res, next) {
       return res.status(401).json({ error: 'Authentication required' });
     }
     const payload = jwt.verify(token, JWT_SECRET);
-    const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+
+    const cached = userCache.get(payload.sub);
+    let user = null;
+    if (cached && Date.now() - cached.ts < USER_CACHE_TTL_MS) {
+      user = cached.user;
+    } else {
+      user = await prisma.user.findUnique({ where: { id: payload.sub } });
+      if (user) {
+        userCache.set(payload.sub, { user, ts: Date.now() });
+      }
+    }
+
     if (!user || !user.active) {
       return res.status(401).json({ error: 'Invalid or inactive session' });
     }
@@ -44,4 +57,3 @@ export function requireRole(...allowedRoles) {
     return next();
   };
 }
-

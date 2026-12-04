@@ -1,73 +1,16 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { getEffectiveNow, getSystemConfig } from '../services/clockService.js';
+import { getAdminStateForUser } from '../services/bootstrapService.js';
+import { getEffectiveNow } from '../services/clockService.js';
 import { runEscalationSweep } from '../services/escalationService.js';
 
 const router = Router();
 
 router.get('/state', requireAuth, async (req, res, next) => {
   try {
-    const [cfg, now, routingRules, holidays, leaves, officers, auditLogs] = await Promise.all([
-      getSystemConfig(),
-      getEffectiveNow(),
-      prisma.routingRule.findMany({
-        include: { l1Officer: true, l2Officer: true, l3Officer: true },
-        orderBy: [{ packageCode: 'asc' }, { category: 'asc' }],
-      }),
-      prisma.holiday.findMany({ orderBy: { date: 'asc' } }),
-      prisma.officerLeave.findMany({
-        include: { officer: true, alternateOfficer: true },
-        orderBy: { fromDate: 'desc' },
-      }),
-      prisma.user.findMany({
-        where: { role: 'OFFICER' },
-        orderBy: [{ level: 'asc' }, { name: 'asc' }],
-      }),
-      req.user.role === 'CONTRACTOR'
-        ? Promise.resolve([])
-        : prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
-    ]);
-
-    res.json({
-      nowIso: now.toISOString(),
-      testClockIso: cfg.testClockIso,
-      variantAMode: cfg.variantAMode,
-      routingTable: routingRules.map((r) => ({
-        id: r.id,
-        packageCode: r.packageCode,
-        category: r.category,
-        l1OfficerId: r.l1OfficerId,
-        l2OfficerId: r.l2OfficerId,
-        l3OfficerId: r.l3OfficerId,
-        l1: r.l1Officer.name,
-        l2: r.l2Officer.name,
-        l3: r.l3Officer.name,
-      })),
-      holidays,
-      leaves: leaves.map((l) => ({
-        id: l.id,
-        officerId: l.officerId,
-        officerName: l.officer.name,
-        level: l.level,
-        fromDate: l.fromDate,
-        toDate: l.toDate,
-        alternateOfficerId: l.alternateOfficerId,
-        alternateOfficer: l.alternateOfficer.name,
-        reason: l.reason,
-      })),
-      officers: officers.map((o) => ({ id: o.id, name: o.name, level: o.level })),
-      auditLogs: auditLogs.map((a) => ({
-        id: a.id,
-        grievanceId: a.grievanceId || 'SYSTEM',
-        actor: a.actorLabel,
-        action: a.action,
-        field: a.field,
-        oldValue: a.oldValue,
-        newValue: a.newValue,
-        timestamp: a.createdAt,
-      })),
-    });
+    const state = await getAdminStateForUser(req.user);
+    res.json(state);
   } catch (err) {
     next(err);
   }

@@ -6,7 +6,13 @@ import multer from 'multer';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { getEffectiveNow, getSystemConfig } from '../services/clockService.js';
-import { resolveOfficerWithLeave, runEscalationSweep } from '../services/escalationService.js';
+import { resolveOfficerWithLeave } from '../services/escalationService.js';
+import {
+  getIncludeForUser,
+  getScopedGrievancesForUser,
+  GRIEVANCE_INCLUDE_OFFICER,
+  maybeRunServerlessSweep,
+} from '../services/bootstrapService.js';
 import { serializeGrievance } from '../utils/serializers.js';
 import { addWorkingDaysIST, countWorkingDaysBetween, toISTParts } from '../utils/slaEngine.js';
 
@@ -26,70 +32,11 @@ const upload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
-const GRIEVANCE_INCLUDE_PUBLIC = {
-  pkg: true,
-  contractor: true,
-  assignedOfficer: true,
-  l1Officer: true,
-  l2Officer: true,
-  l3Officer: true,
-  attachments: { where: { isInternal: false } },
-  communications: { orderBy: { createdAt: 'asc' } },
-  timeline: { orderBy: { timestamp: 'desc' } },
-};
-
-const GRIEVANCE_INCLUDE_OFFICER = {
-  pkg: true,
-  contractor: true,
-  assignedOfficer: true,
-  l1Officer: true,
-  l2Officer: true,
-  l3Officer: true,
-  attachments: true,
-  communications: { orderBy: { createdAt: 'asc' } },
-  internalNotes: { orderBy: { createdAt: 'asc' } },
-  timeline: { orderBy: { timestamp: 'desc' } },
-};
-
-function getIncludeForUser(user) {
-  return user.role === 'CONTRACTOR' ? GRIEVANCE_INCLUDE_PUBLIC : GRIEVANCE_INCLUDE_OFFICER;
-}
-
 router.get('/', requireAuth, async (req, res, next) => {
   try {
-    if (process.env.VERCEL) {
-      await runEscalationSweep();
-    }
-    const { role, companyName, level, packages, id: userId } = req.user;
-    let where = {};
-
-    if (role === 'CONTRACTOR') {
-      where = { contractorCompany: companyName || '' };
-    } else if (role === 'OFFICER') {
-      if (level === 1) {
-        where = {
-          OR: [
-            { l1OfficerId: userId },
-            { assignedOfficerId: userId },
-            { packageCode: { in: packages || [] } },
-          ],
-        };
-      } else if (level === 2) {
-        where = {
-          OR: [{ currentLevel: { gte: 2 } }, { l2OfficerId: userId }],
-        };
-      }
-    }
-
-    const list = await prisma.grievance.findMany({
-      where,
-      include: getIncludeForUser(req.user),
-      orderBy: { submittedAt: 'desc' },
-    });
-
-    res.json({
-      grievances: list.map((g) => serializeGrievance(g, role)),
-    });
+    await maybeRunServerlessSweep();
+    const grievances = await getScopedGrievancesForUser(req.user);
+    res.json({ grievances });
   } catch (err) {
     next(err);
   }

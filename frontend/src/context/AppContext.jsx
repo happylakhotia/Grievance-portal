@@ -68,29 +68,43 @@ export function AppProvider({ children }) {
 
   const nowIso = testClockIso || new Date(liveTickMs + serverOffsetMs).toISOString();
 
+  const applyBootstrap = useCallback((bootstrap, reqSentAt = Date.now()) => {
+    if (!bootstrap) return;
+    if (bootstrap.grievances) setGrievances(bootstrap.grievances);
+    const adminRes = bootstrap.adminState;
+    if (adminRes) {
+      setRoutingTable(adminRes.routingTable || []);
+      setHolidays(adminRes.holidays || []);
+      setLeaves(adminRes.leaves || []);
+      if (adminRes.officers?.length) setOfficers(adminRes.officers);
+      setAuditLogs(adminRes.auditLogs || []);
+      setTestClockIso(adminRes.testClockIso || null);
+      if (!adminRes.testClockIso && adminRes.nowIso) {
+        const serverMs = new Date(adminRes.nowIso).getTime();
+        const clientMidMs = Math.round((reqSentAt + Date.now()) / 2);
+        setServerOffsetMs(serverMs - clientMidMs);
+        setLiveTickMs(Date.now());
+      }
+      setVariantAMode(Boolean(adminRes.variantAMode));
+    }
+    if (bootstrap.notifications) setNotifications(bootstrap.notifications);
+    setBackendConnected(true);
+  }, []);
+
   const hydrateFromBackend = useCallback(async () => {
     const reqSentAt = Date.now();
-    const [gRes, adminRes, notifRes] = await Promise.all([
-      apiRequest('/grievances'),
-      apiRequest('/admin/state'),
-      apiRequest('/reports/notifications'),
-    ]);
-    setGrievances(gRes.grievances || []);
-    setRoutingTable(adminRes.routingTable || []);
-    setHolidays(adminRes.holidays || []);
-    setLeaves(adminRes.leaves || []);
-    if (adminRes.officers?.length) setOfficers(adminRes.officers);
-    setAuditLogs(adminRes.auditLogs || []);
-    setTestClockIso(adminRes.testClockIso || null);
-    if (!adminRes.testClockIso && adminRes.nowIso) {
-      const serverMs = new Date(adminRes.nowIso).getTime();
-      const clientMidMs = Math.round((reqSentAt + Date.now()) / 2);
-      setServerOffsetMs(serverMs - clientMidMs);
-      setLiveTickMs(Date.now());
-    }
-    setVariantAMode(Boolean(adminRes.variantAMode));
-    setNotifications(notifRes.notifications || []);
-    setBackendConnected(true);
+    const bootstrap = await apiRequest('/bootstrap');
+    applyBootstrap(bootstrap, reqSentAt);
+  }, [applyBootstrap]);
+
+  const upsertGrievanceInState = useCallback((updatedGrievance) => {
+    if (!updatedGrievance) return;
+    setGrievances((prev) => {
+      const exists = prev.some((g) => g.id === updatedGrievance.id);
+      return exists
+        ? prev.map((g) => (g.id === updatedGrievance.id ? updatedGrievance : g))
+        : [updatedGrievance, ...prev];
+    });
   }, []);
 
   // Periodically synchronize state and clock across all logged-in users
@@ -117,10 +131,15 @@ export function AppProvider({ children }) {
         return;
       }
       try {
-        const me = await apiRequest('/auth/me');
+        const reqSentAt = Date.now();
+        const me = await apiRequest('/auth/me?includeBootstrap=true');
         if (!active) return;
         setCurrentUser(me.user);
-        await hydrateFromBackend();
+        if (me.bootstrap) {
+          applyBootstrap(me.bootstrap, reqSentAt);
+        } else {
+          await hydrateFromBackend();
+        }
       } catch {
         setAuthToken(null);
       } finally {
@@ -131,7 +150,7 @@ export function AppProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [hydrateFromBackend]);
+  }, [applyBootstrap, hydrateFromBackend]);
 
   const withLoading = useCallback(async (label, fn) => {
     setLoadingAction(label);
@@ -145,17 +164,23 @@ export function AppProvider({ children }) {
   const loginByEmail = (email, password = '') =>
     withLoading('Signing in...', async () => {
       try {
+        const reqSentAt = Date.now();
         const res = await apiRequest('/auth/login', {
           method: 'POST',
           body: JSON.stringify({
             email,
             password,
             demoBypass: !password || password === '••••••••••••',
+            includeBootstrap: true,
           }),
         });
         setAuthToken(res.token);
         setCurrentUser(res.user);
-        await hydrateFromBackend();
+        if (res.bootstrap) {
+          applyBootstrap(res.bootstrap, reqSentAt);
+        } else {
+          await hydrateFromBackend();
+        }
         return res.user;
       } catch {
         // Fallback to local preview mode if backend/DB is offline
@@ -263,7 +288,6 @@ export function AppProvider({ children }) {
           method: 'POST',
           body: JSON.stringify({ variantAMode: enabled }),
         });
-        await hydrateFromBackend();
       });
     }
   };
@@ -275,7 +299,8 @@ export function AppProvider({ children }) {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
         return res.grievance;
       });
     }
@@ -360,8 +385,9 @@ export function AppProvider({ children }) {
   const acknowledgeGrievance = async (id) => {
     if (backendConnected) {
       await withLoading('Acknowledging grievance...', async () => {
-        await apiRequest(`/grievances/${id}/acknowledge`, { method: 'POST' });
-        await hydrateFromBackend();
+        const res = await apiRequest(`/grievances/${id}/acknowledge`, { method: 'POST' });
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -391,8 +417,9 @@ export function AppProvider({ children }) {
   const startReview = async (id) => {
     if (backendConnected) {
       await withLoading('Starting review...', async () => {
-        await apiRequest(`/grievances/${id}/start-review`, { method: 'POST' });
-        await hydrateFromBackend();
+        const res = await apiRequest(`/grievances/${id}/start-review`, { method: 'POST' });
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -422,11 +449,12 @@ export function AppProvider({ children }) {
     if (!message.trim()) return;
     if (backendConnected) {
       await withLoading('Sending info request & pausing SLA...', async () => {
-        await apiRequest(`/grievances/${id}/request-info`, {
+        const res = await apiRequest(`/grievances/${id}/request-info`, {
           method: 'POST',
           body: JSON.stringify({ message }),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -467,11 +495,12 @@ export function AppProvider({ children }) {
     if (!message.trim()) return;
     if (backendConnected) {
       await withLoading('Sending reply & resuming SLA...', async () => {
-        await apiRequest(`/grievances/${id}/reply`, {
+        const res = await apiRequest(`/grievances/${id}/reply`, {
           method: 'POST',
           body: JSON.stringify({ message, attachmentName }),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -517,11 +546,12 @@ export function AppProvider({ children }) {
     if (!reply.trim()) return;
     if (backendConnected) {
       await withLoading('Resolving grievance...', async () => {
-        await apiRequest(`/grievances/${id}/resolve`, {
+        const res = await apiRequest(`/grievances/${id}/resolve`, {
           method: 'POST',
           body: JSON.stringify({ reply }),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -564,11 +594,12 @@ export function AppProvider({ children }) {
   const acceptResolution = async (id, rating = 5) => {
     if (backendConnected) {
       await withLoading('Closing grievance...', async () => {
-        await apiRequest(`/grievances/${id}/accept`, {
+        const res = await apiRequest(`/grievances/${id}/accept`, {
           method: 'POST',
           body: JSON.stringify({ rating }),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -580,11 +611,12 @@ export function AppProvider({ children }) {
   const reopenGrievance = async (id, reason = 'Resolution disputed by contractor') => {
     if (backendConnected) {
       await withLoading('Reopening grievance...', async () => {
-        await apiRequest(`/grievances/${id}/reopen`, {
+        const res = await apiRequest(`/grievances/${id}/reopen`, {
           method: 'POST',
           body: JSON.stringify({ reason }),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }
@@ -601,11 +633,12 @@ export function AppProvider({ children }) {
     if (!currentUser || currentUser.role === 'contractor' || !text.trim()) return;
     if (backendConnected) {
       await withLoading('Saving internal note...', async () => {
-        await apiRequest(`/grievances/${id}/internal-notes`, {
+        const res = await apiRequest(`/grievances/${id}/internal-notes`, {
           method: 'POST',
           body: JSON.stringify({ text, attachmentName }),
         });
-        await hydrateFromBackend();
+        upsertGrievanceInState(res.grievance);
+        hydrateFromBackend().catch(() => {});
       });
       return;
     }

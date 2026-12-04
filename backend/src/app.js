@@ -1,10 +1,12 @@
 import cors from 'cors';
 import express from 'express';
 import { prisma } from './lib/prisma.js';
+import { requireAuth } from './middleware/auth.js';
 import adminRoutes from './routes/adminRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import grievanceRoutes from './routes/grievanceRoutes.js';
 import reportsRoutes from './routes/reportsRoutes.js';
+import { buildBootstrapPayload } from './services/bootstrapService.js';
 import { runEscalationSweep } from './services/escalationService.js';
 
 function buildCorsOrigin() {
@@ -65,6 +67,15 @@ export function createApp() {
       }
       const sweep = await runEscalationSweep();
       return res.json({ ok: true, sweep });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/api/bootstrap', requireAuth, async (req, res, next) => {
+    try {
+      const bootstrap = await buildBootstrapPayload(req.user);
+      return res.json(bootstrap);
     } catch (err) {
       return next(err);
     }
