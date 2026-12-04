@@ -46,3 +46,4 @@ export function LoadingOverlay({ label = 'Processing...' }) {
     </div>
   );
 }
+
