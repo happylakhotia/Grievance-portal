@@ -347,6 +347,34 @@ export async function seedDatabase() {
         originalDeadline: new Date('2026-12-08T12:30:00Z'),
         currentDeadline: new Date('2026-12-08T12:30:00Z'),
       },
+      {
+        id: 'GRV-2026-0009',
+        packageCode: 'PKG-02',
+        category: 'Extension of Time',
+        subject: 'Extension of Time claim for monsoon inundation',
+        description:
+          'Interim EOT-02 application for 22 days due to unprecedented flooding in Yamuna floodplain section.',
+        amountInvolved: 4500000,
+        relatedRef: 'EOT-PKG2-02',
+        contractorId: 'usr-contractor-apco',
+        contractorCompany: 'APCO Infratech Pvt. Ltd.',
+        l1OfficerId: 'usr-l1-nair',
+        l2OfficerId: 'usr-l2-deshmukh',
+        l3OfficerId: 'usr-l3-menon',
+        currentLevel: 1,
+        assignedOfficerId: 'usr-l1-nair',
+        status: 'Closed',
+        submittedAt: new Date('2026-10-12T06:00:00Z'),
+        ackDeadline: new Date('2026-10-14T12:30:00Z'),
+        acknowledgedAt: new Date('2026-10-13T05:00:00Z'),
+        originalDeadline: new Date('2026-10-21T12:30:00Z'),
+        currentDeadline: new Date('2026-10-21T12:30:00Z'),
+        resolvedAt: new Date('2026-10-19T11:00:00Z'),
+        closedAt: new Date('2026-10-22T09:00:00Z'),
+        rating: 5,
+        resolutionReply:
+          'EOT of 18 days recommended and approved by Competent Authority under Clause 8.4.',
+      },
     ];
 
     for (const g of grievances) {
@@ -447,6 +475,50 @@ export async function seedDatabase() {
           title: 'Acknowledgement Due Today — GRV-2026-0008',
           body: '2-working-day acknowledgement SLA expires today at 18:00 IST for Larsen & Toubro Infra.',
           createdAt: new Date('2026-12-01T04:00:00Z'),
+        },
+      ],
+    });
+
+    await prisma.officerLeave.create({
+      data: {
+        officerId: 'usr-l1-verma',
+        level: 1,
+        fromDate: '2026-12-04',
+        toDate: '2026-12-08',
+        alternateOfficerId: 'usr-l1-nair',
+        reason: 'Annual Leave',
+      },
+    });
+
+    await prisma.auditLog.createMany({
+      data: [
+        {
+          grievanceId: 'GRV-2026-0001',
+          actorId: 'usr-l1-nair',
+          actorLabel: 'Vikramaditya Nair (L1)',
+          action: 'Clock Paused',
+          field: 'status',
+          oldValue: 'Under Review',
+          newValue: 'Awaiting Contractor',
+          createdAt: new Date('2026-12-02T05:40:00Z'),
+        },
+        {
+          grievanceId: 'GRV-2026-0003',
+          actorLabel: 'System SLA Engine',
+          action: 'Auto-Escalation',
+          field: 'currentLevel',
+          oldValue: 'Level 1',
+          newValue: 'Level 2',
+          createdAt: new Date('2026-11-28T12:35:00Z'),
+        },
+        {
+          grievanceId: 'GRV-2026-0004',
+          actorLabel: 'System SLA Engine',
+          action: 'SLA Breach',
+          field: 'status',
+          oldValue: 'Under Review (L3)',
+          newValue: 'Breached',
+          createdAt: new Date('2026-11-28T12:35:00Z'),
         },
       ],
     });

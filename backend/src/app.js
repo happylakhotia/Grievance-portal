@@ -5,13 +5,32 @@ import adminRoutes from './routes/adminRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import grievanceRoutes from './routes/grievanceRoutes.js';
 import reportsRoutes from './routes/reportsRoutes.js';
+import { runEscalationSweep } from './services/escalationService.js';
+
+function buildCorsOrigin() {
+  const raw = process.env.FRONTEND_ORIGIN;
+  if (!raw || raw.trim() === '*') return true;
+  const allowed = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return (origin, callback) => {
+    if (!origin) return callback(null, true);
+    if (allowed.includes(origin)) return callback(null, true);
+    if (origin.endsWith('.vercel.app') && process.env.ALLOW_VERCEL_PREVIEWS !== 'false') {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS origin not allowed: ${origin}`));
+  };
+}
 
 export function createApp() {
   const app = express();
 
   app.use(
     cors({
-      origin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
+      origin: buildCorsOrigin(),
       credentials: true,
     })
   );
@@ -31,6 +50,22 @@ export function createApp() {
     }
   });
 
+  // Vercel Cron / external trigger endpoint for atomic escalation sweeps
+  app.get('/api/cron/escalate', async (req, res, next) => {
+    try {
+      if (
+        process.env.CRON_SECRET &&
+        req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`
+      ) {
+        return res.status(401).json({ error: 'Unauthorized cron trigger' });
+      }
+      const sweep = await runEscalationSweep();
+      return res.json({ ok: true, sweep });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   app.use('/api/auth', authRoutes);
   app.use('/api/grievances', grievanceRoutes);
   app.use('/api/admin', adminRoutes);
@@ -45,4 +80,3 @@ export function createApp() {
 
   return app;
 }
-

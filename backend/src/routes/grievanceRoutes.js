@@ -5,12 +5,14 @@ import multer from 'multer';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { getEffectiveNow, getSystemConfig } from '../services/clockService.js';
-import { resolveOfficerWithLeave } from '../services/escalationService.js';
+import { resolveOfficerWithLeave, runEscalationSweep } from '../services/escalationService.js';
 import { serializeGrievance } from '../utils/serializers.js';
 import { addWorkingDaysIST, countWorkingDaysBetween } from '../utils/slaEngine.js';
 
 const router = Router();
-const uploadDir = path.resolve(process.cwd(), 'uploads');
+const uploadDir = process.env.VERCEL
+  ? '/tmp/uploads'
+  : path.resolve(process.cwd(), 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
 
 const upload = multer({
@@ -49,6 +51,9 @@ function getIncludeForUser(user) {
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
+    if (process.env.VERCEL) {
+      await runEscalationSweep();
+    }
     const { role, companyName, level, packages, id: userId } = req.user;
     let where = {};
 
