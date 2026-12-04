@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/useApp';
 import { DEMO_USERS } from '../data/mockSeed';
 import { formatISTDateTime } from '../utils/slaEngine';
+import { LoadingOverlay } from './LoadingOverlay';
 
 export default function AppShell({
   breadcrumb = [],
@@ -20,6 +21,7 @@ export default function AppShell({
     setSearchQuery,
     nowIso,
     testClockIso,
+    loadingAction,
   } = useApp();
 
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
@@ -182,6 +184,7 @@ export default function AppShell({
 
   return (
     <div className="bg-background text-on-surface font-body min-h-screen flex">
+      <LoadingOverlay label={loadingAction} />
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-sidebar text-on-sidebar min-h-screen border-r border-sidebar-border sticky top-0 self-start">
         {sidebarContent}

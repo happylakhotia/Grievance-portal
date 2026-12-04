@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { LoadingOverlay } from './components/LoadingOverlay';
 import { AppProvider } from './context/AppContext';
 import { useApp } from './context/useApp';
 import AdminPage from './pages/AdminPage';
@@ -17,8 +18,8 @@ function RequireAuth({ children }) {
   const { currentUser, loadingSession } = useApp();
   if (loadingSession) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center text-body-md text-on-surface-variant">
-        Loading GrievanceHub workspace...
+      <div className="min-h-screen bg-background">
+        <LoadingOverlay label="Loading GrievanceHub workspace..." />
       </div>
     );
   }

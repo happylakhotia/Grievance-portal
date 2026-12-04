@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { LoadingOverlay, Spinner } from '../components/LoadingOverlay';
 import { useApp } from '../context/useApp';
 
 const ROLE_CARDS = [
@@ -36,12 +37,13 @@ const ROLE_CARDS = [
 ];
 
 export default function LoginPage() {
-  const { loginByEmail } = useApp();
+  const { loginByEmail, loadingAction } = useApp();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('rajesh.sharma@apcoinfra.in');
   const [password, setPassword] = useState('••••••••••••');
   const [rememberMe, setRememberMe] = useState(true);
+  const [signingIn, setSigningIn] = useState(false);
 
   const navigateForUser = (user) => {
     if (user.role === 'contractor') navigate('/contractor');
@@ -51,8 +53,14 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const user = await loginByEmail(email, password);
-    navigateForUser(user);
+    if (signingIn) return;
+    setSigningIn(true);
+    try {
+      const user = await loginByEmail(email, password);
+      navigateForUser(user);
+    } finally {
+      setSigningIn(false);
+    }
   };
 
   const handleSelectRole = (card) => {
@@ -61,6 +69,7 @@ export default function LoginPage() {
 
   return (
     <div className="bg-background text-on-surface font-body min-h-screen flex flex-col">
+      <LoadingOverlay label={signingIn ? loadingAction || 'Signing in...' : null} />
       <main className="min-h-screen grid grid-cols-1 lg:grid-cols-12">
         {/* Left Brand & Infrastructure Illustration Panel */}
         <section className="lg:col-span-6 bg-sidebar text-on-sidebar p-8 lg:p-12 flex flex-col justify-between gap-8">
@@ -199,12 +208,22 @@ export default function LoginPage() {
 
                 <button
                   type="submit"
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-on-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
+                  disabled={signingIn}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-on-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-60"
                 >
-                  <span className="font-label text-label-lg">Sign In</span>
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    arrow_forward
-                  </span>
+                  {signingIn ? (
+                    <>
+                      <Spinner className="w-4 h-4 text-on-primary" />
+                      <span className="font-label text-label-lg">Signing In...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-label text-label-lg">Sign In</span>
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        arrow_forward
+                      </span>
+                    </>
+                  )}
                 </button>
               </form>
             </div>

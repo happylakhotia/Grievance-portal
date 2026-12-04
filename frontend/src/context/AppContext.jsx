@@ -37,6 +37,7 @@ export function AppProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [backendConnected, setBackendConnected] = useState(false);
   const [loadingSession, setLoadingSession] = useState(true);
+  const [loadingAction, setLoadingAction] = useState(null);
 
   const [testClockIso, setTestClockIso] = useState(null);
   const [liveTickMs, setLiveTickMs] = useState(() => Date.now());
@@ -132,30 +133,40 @@ export function AppProvider({ children }) {
     };
   }, [hydrateFromBackend]);
 
-  const loginByEmail = async (email, password = '') => {
+  const withLoading = useCallback(async (label, fn) => {
+    setLoadingAction(label);
     try {
-      const res = await apiRequest('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({
-          email,
-          password,
-          demoBypass: !password || password === '••••••••••••',
-        }),
-      });
-      setAuthToken(res.token);
-      setCurrentUser(res.user);
-      await hydrateFromBackend();
-      return res.user;
-    } catch {
-      // Fallback to local preview mode if backend/DB is offline
-      const found =
-        DEMO_USERS.find((u) => u.email.toLowerCase() === email.trim().toLowerCase()) ||
-        DEMO_USERS[0];
-      setCurrentUser(found);
-      setBackendConnected(false);
-      return found;
+      return await fn();
+    } finally {
+      setLoadingAction(null);
     }
-  };
+  }, []);
+
+  const loginByEmail = (email, password = '') =>
+    withLoading('Signing in...', async () => {
+      try {
+        const res = await apiRequest('/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            email,
+            password,
+            demoBypass: !password || password === '••••••••••••',
+          }),
+        });
+        setAuthToken(res.token);
+        setCurrentUser(res.user);
+        await hydrateFromBackend();
+        return res.user;
+      } catch {
+        // Fallback to local preview mode if backend/DB is offline
+        const found =
+          DEMO_USERS.find((u) => u.email.toLowerCase() === email.trim().toLowerCase()) ||
+          DEMO_USERS[0];
+        setCurrentUser(found);
+        setBackendConnected(false);
+        return found;
+      }
+    });
 
   const switchRole = async (roleOrId) => {
     const found =
@@ -217,11 +228,13 @@ export function AppProvider({ children }) {
 
   const setDevClock = async (iso) => {
     if (backendConnected) {
-      await apiRequest('/admin/clock', {
-        method: 'POST',
-        body: JSON.stringify({ testClockIso: iso }),
+      await withLoading('Updating server clock...', async () => {
+        await apiRequest('/admin/clock', {
+          method: 'POST',
+          body: JSON.stringify({ testClockIso: iso }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setTestClockIso(iso);
@@ -229,11 +242,13 @@ export function AppProvider({ children }) {
 
   const advanceDevClockHours = async (hours) => {
     if (backendConnected) {
-      await apiRequest('/admin/clock', {
-        method: 'POST',
-        body: JSON.stringify({ advanceHours: hours }),
+      await withLoading('Advancing clock & checking escalations...', async () => {
+        await apiRequest('/admin/clock', {
+          method: 'POST',
+          body: JSON.stringify({ advanceHours: hours }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     const next = new Date(new Date(nowIso).getTime() + hours * 3600 * 1000).toISOString();
@@ -243,22 +258,26 @@ export function AppProvider({ children }) {
   const toggleVariantAMode = async (enabled) => {
     setVariantAMode(enabled);
     if (backendConnected) {
-      await apiRequest('/admin/config', {
-        method: 'POST',
-        body: JSON.stringify({ variantAMode: enabled }),
+      await withLoading('Updating SLA settings...', async () => {
+        await apiRequest('/admin/config', {
+          method: 'POST',
+          body: JSON.stringify({ variantAMode: enabled }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
     }
   };
 
   const raiseGrievance = async (payload) => {
     if (backendConnected) {
-      const res = await apiRequest('/grievances', {
-        method: 'POST',
-        body: JSON.stringify(payload),
+      return withLoading('Submitting grievance...', async () => {
+        const res = await apiRequest('/grievances', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await hydrateFromBackend();
+        return res.grievance;
       });
-      await hydrateFromBackend();
-      return res.grievance;
     }
 
     const pkgObj = PACKAGES.find((p) => p.code === payload.packageCode) || PACKAGES[0];
@@ -340,8 +359,10 @@ export function AppProvider({ children }) {
 
   const acknowledgeGrievance = async (id) => {
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/acknowledge`, { method: 'POST' });
-      await hydrateFromBackend();
+      await withLoading('Acknowledging grievance...', async () => {
+        await apiRequest(`/grievances/${id}/acknowledge`, { method: 'POST' });
+        await hydrateFromBackend();
+      });
       return;
     }
     setGrievances((prev) =>
@@ -369,8 +390,10 @@ export function AppProvider({ children }) {
 
   const startReview = async (id) => {
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/start-review`, { method: 'POST' });
-      await hydrateFromBackend();
+      await withLoading('Starting review...', async () => {
+        await apiRequest(`/grievances/${id}/start-review`, { method: 'POST' });
+        await hydrateFromBackend();
+      });
       return;
     }
     setGrievances((prev) =>
@@ -398,11 +421,13 @@ export function AppProvider({ children }) {
   const requestInfo = async (id, message) => {
     if (!message.trim()) return;
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/request-info`, {
-        method: 'POST',
-        body: JSON.stringify({ message }),
+      await withLoading('Sending info request & pausing SLA...', async () => {
+        await apiRequest(`/grievances/${id}/request-info`, {
+          method: 'POST',
+          body: JSON.stringify({ message }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setGrievances((prev) =>
@@ -441,11 +466,13 @@ export function AppProvider({ children }) {
   const contractorReply = async (id, message, attachmentName = null) => {
     if (!message.trim()) return;
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/reply`, {
-        method: 'POST',
-        body: JSON.stringify({ message, attachmentName }),
+      await withLoading('Sending reply & resuming SLA...', async () => {
+        await apiRequest(`/grievances/${id}/reply`, {
+          method: 'POST',
+          body: JSON.stringify({ message, attachmentName }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setGrievances((prev) =>
@@ -489,11 +516,13 @@ export function AppProvider({ children }) {
   const resolveGrievance = async (id, reply) => {
     if (!reply.trim()) return;
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({ reply }),
+      await withLoading('Resolving grievance...', async () => {
+        await apiRequest(`/grievances/${id}/resolve`, {
+          method: 'POST',
+          body: JSON.stringify({ reply }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     const autoCloseDeadline = addWorkingDaysIST(nowIso, 10, holidays);
@@ -534,11 +563,13 @@ export function AppProvider({ children }) {
 
   const acceptResolution = async (id, rating = 5) => {
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/accept`, {
-        method: 'POST',
-        body: JSON.stringify({ rating }),
+      await withLoading('Closing grievance...', async () => {
+        await apiRequest(`/grievances/${id}/accept`, {
+          method: 'POST',
+          body: JSON.stringify({ rating }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setGrievances((prev) =>
@@ -548,11 +579,13 @@ export function AppProvider({ children }) {
 
   const reopenGrievance = async (id, reason = 'Resolution disputed by contractor') => {
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/reopen`, {
-        method: 'POST',
-        body: JSON.stringify({ reason }),
+      await withLoading('Reopening grievance...', async () => {
+        await apiRequest(`/grievances/${id}/reopen`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setGrievances((prev) =>
@@ -567,11 +600,13 @@ export function AppProvider({ children }) {
   const addInternalNote = async (id, text, attachmentName = null) => {
     if (!currentUser || currentUser.role === 'contractor' || !text.trim()) return;
     if (backendConnected) {
-      await apiRequest(`/grievances/${id}/internal-notes`, {
-        method: 'POST',
-        body: JSON.stringify({ text, attachmentName }),
+      await withLoading('Saving internal note...', async () => {
+        await apiRequest(`/grievances/${id}/internal-notes`, {
+          method: 'POST',
+          body: JSON.stringify({ text, attachmentName }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setGrievances((prev) =>
@@ -597,15 +632,17 @@ export function AppProvider({ children }) {
 
   const updateRoutingRule = async (id, field, officerIdOrName) => {
     if (backendConnected) {
-      const keyMap = { l1: 'l1OfficerId', l2: 'l2OfficerId', l3: 'l3OfficerId' };
-      const officerObj =
-        officers.find((o) => o.id === officerIdOrName || o.name === officerIdOrName) ||
-        officers[0];
-      await apiRequest(`/admin/routing/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ [keyMap[field] || field]: officerObj.id }),
+      await withLoading('Updating routing rule...', async () => {
+        const keyMap = { l1: 'l1OfficerId', l2: 'l2OfficerId', l3: 'l3OfficerId' };
+        const officerObj =
+          officers.find((o) => o.id === officerIdOrName || o.name === officerIdOrName) ||
+          officers[0];
+        await apiRequest(`/admin/routing/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ [keyMap[field] || field]: officerObj.id }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setRoutingTable((prev) =>
@@ -616,11 +653,13 @@ export function AppProvider({ children }) {
   const addHoliday = async (date, name) => {
     if (!date || !name) return;
     if (backendConnected) {
-      await apiRequest('/admin/holidays', {
-        method: 'POST',
-        body: JSON.stringify({ date, name }),
+      await withLoading('Adding holiday...', async () => {
+        await apiRequest('/admin/holidays', {
+          method: 'POST',
+          body: JSON.stringify({ date, name }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setHolidays((prev) => [...prev, { id: `hol-${Date.now()}`, date, name }]);
@@ -628,8 +667,10 @@ export function AppProvider({ children }) {
 
   const removeHoliday = async (id) => {
     if (backendConnected) {
-      await apiRequest(`/admin/holidays/${id}`, { method: 'DELETE' });
-      await hydrateFromBackend();
+      await withLoading('Removing holiday...', async () => {
+        await apiRequest(`/admin/holidays/${id}`, { method: 'DELETE' });
+        await hydrateFromBackend();
+      });
       return;
     }
     setHolidays((prev) => prev.filter((h) => h.id !== id));
@@ -637,22 +678,24 @@ export function AppProvider({ children }) {
 
   const addLeave = async (leave) => {
     if (backendConnected) {
-      const offObj = officers.find((o) => o.name === leave.officerName || o.id === leave.officerId);
-      const altObj = officers.find(
-        (o) => o.name === leave.alternateOfficer || o.id === leave.alternateOfficerId
-      );
-      await apiRequest('/admin/leaves', {
-        method: 'POST',
-        body: JSON.stringify({
-          officerId: offObj?.id || leave.officerId,
-          level: offObj?.level || leave.level || 1,
-          fromDate: leave.fromDate,
-          toDate: leave.toDate,
-          alternateOfficerId: altObj?.id || leave.alternateOfficerId,
-          reason: leave.reason,
-        }),
+      await withLoading('Saving officer leave...', async () => {
+        const offObj = officers.find((o) => o.name === leave.officerName || o.id === leave.officerId);
+        const altObj = officers.find(
+          (o) => o.name === leave.alternateOfficer || o.id === leave.alternateOfficerId
+        );
+        await apiRequest('/admin/leaves', {
+          method: 'POST',
+          body: JSON.stringify({
+            officerId: offObj?.id || leave.officerId,
+            level: offObj?.level || leave.level || 1,
+            fromDate: leave.fromDate,
+            toDate: leave.toDate,
+            alternateOfficerId: altObj?.id || leave.alternateOfficerId,
+            reason: leave.reason,
+          }),
+        });
+        await hydrateFromBackend();
       });
-      await hydrateFromBackend();
       return;
     }
     setLeaves((prev) => [...prev, { id: `lv-${Date.now()}`, ...leave }]);
@@ -679,6 +722,7 @@ export function AppProvider({ children }) {
       value={{
         currentUser,
         loadingSession,
+        loadingAction,
         backendConnected,
         nowIso,
         testClockIso,
